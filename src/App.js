@@ -88,6 +88,7 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('Todos los estados');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [formError, setFormError] = useState('');
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -126,13 +127,30 @@ function App() {
   }, [incidents, search, statusFilter]);
 
   const updateForm = (event) => {
+    setFormError('');
     setForm({ ...form, [event.target.name]: event.target.value });
   };
 
   const submitIncident = (event) => {
     event.preventDefault();
-    const newIncident = {
+    const normalizedForm = {
       ...form,
+      title: form.title.trim(),
+      description: form.description.trim(),
+      reporter: form.reporter.trim(),
+      location: form.location.trim(),
+    };
+    if (
+      normalizedForm.title.length < 4 ||
+      normalizedForm.description.length < 8 ||
+      !normalizedForm.reporter
+    ) {
+      setFormError('El título debe tener al menos 4 caracteres, la descripción 8 y el responsable no puede estar vacío.');
+      return;
+    }
+
+    const newIncident = {
+      ...normalizedForm,
       id: `INC-${Date.now().toString().slice(-6)}`,
       status: 'Abierta',
       createdAt: new Date().toISOString(),
@@ -337,6 +355,7 @@ function App() {
               <button className="modal-close" aria-label="Cerrar formulario" onClick={() => setIsFormOpen(false)}>×</button>
             </div>
             <p className="modal-description">Describe lo ocurrido para que podamos darle seguimiento.</p>
+            {formError && <p role="alert">{formError}</p>}
             <form onSubmit={submitIncident}>
               <label className="form-field">
                 <span>Título de la incidencia <b>*</b></span>
