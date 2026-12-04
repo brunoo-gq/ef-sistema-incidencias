@@ -3,10 +3,14 @@ name: React CI/CD Pipeline with software testing
 on:
   push:
     branches:
-      - master
+      - main
   pull_request:
     branches:
-      - master
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -15,15 +19,16 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Set up Node.js
-        uses: actions/setup-node@v2
+        uses: actions/setup-node@v4
         with:
-          node-version: "16"
+          node-version: 18.x
+          cache: "npm"
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build the app
         run: npm run build
@@ -35,10 +40,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Use Node.js 18.x to run Test
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
           node-version: 18.x
           cache: "npm"
@@ -49,52 +54,58 @@ jobs:
       - name: Run Tests
         run: npm run test
 
-  deploy:
-    name: Deploy
+  deploy-preview:
+    name: Deploy Preview
     runs-on: ubuntu-latest
     needs: tests
 
     outputs:
-      vercel_url: ${{ steps.deploy-vercel.outputs.DEPLOY_URL }}
+      preview_url: ${{ steps.deploy-vercel.outputs.PREVIEW_URL }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Deploy to Vercel
-        id: deploy-vercel
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          URL=$(npx vercel --prod --yes --token $VERCEL_TOKEN | tail -n 1)
-          echo "DEPLOY_URL=$URL" >> $GITHUB_OUTPUT
-
-  cypress-e2e:
-    name: Cypress E2E Tests
-    runs-on: ubuntu-latest
-    needs: deploy
-
-    steps:
-      - name: Checkout Cypress repo
-        uses: actions/checkout@v4
-        with:
-          repository: "agregar_su_usergit/agregar_repo_cypress"
-          token: ${{ secrets.MI_GITHUB_TOKEN_REPOS }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 18.x
 
-      - name: Force Install Cypress Module
-        run: npm install cypress --save-dev
+      - name: Deploy preview to Vercel
+        id: deploy-vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -o pipefail
+          URL=$(npx vercel --yes --token "$VERCEL_TOKEN" | tail -n 1)
+          if [[ ! "$URL" =~ ^https:// ]]; then
+            echo "Vercel no devolvió una URL de preview válida."
+            exit 1
+          fi
+          echo "PREVIEW_URL=$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Debug URL
-        run: echo "La URL recibida de Vercel es ${{ needs.deploy.outputs.vercel_url }}"
+  cypress-e2e:
+    name: Cypress E2E Tests
+    runs-on: ubuntu-latest
+    needs: deploy-preview
+
+    steps:
+      - name: Checkout Cypress repo
+        uses: actions/checkout@v4
+        with:
+          repository: "brunoo-gq/ef-sistema-incidencias-web-testing"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18.x
+
+      - name: Install Cypress dependencies
+        run: npm ci
 
       - name: Run Cypress Tests
         uses: cypress-io/github-action@v6
         env:
-          CYPRESS_BASE_URL: ${{ needs.deploy.outputs.vercel_url }}
+          CYPRESS_BASE_URL: ${{ needs.deploy-preview.outputs.preview_url }}
           CYPRESS_SCREENSHOT_ON_RUN_FAILURE: false
           CYPRESS_VIDEO: false
           ELECTRON_DISABLE_GPU: 1
@@ -105,3 +116,23 @@ jobs:
           record: false
           publish-summary: true
           browser: chrome
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: cypress-e2e
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18.x
+
+      - name: Deploy to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx vercel --prod --yes --token "$VERCEL_TOKEN"
